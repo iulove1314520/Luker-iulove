@@ -6,6 +6,7 @@ import git from 'isomorphic-git';
 import { getShadowPaths, ensureShadowRepo, snapshotLiveToShadow } from '../../src/sync/shadow.js';
 import { atomicFs } from '../../src/sync/pipeline/atomic-fs.js';
 import { readCommitFiles, blobOidOf } from '../../src/sync/pipeline/git-tree.js';
+import { recordBlobBytes } from './_lib/blob-recorder.js';
 import { commitFiles, commitTree, writeBlob, writeRawTree } from './_lib/commits.js';
 import { makeUserDirs } from './_lib/user-dirs.js';
 
@@ -171,6 +172,79 @@ describe('snapshotLiveToShadow', () => {
             enabledCategoryIds: ['characters'],
         });
         expect(second.committed).toBe(false);
+    });
+
+    test('never passes file contents through a Blob', async () => {
+        const live = path.join(liveRoot, 'characters', 'char.png');
+        const args = { userRoot, peerId: 'p', directories: fakeDirsAt(liveRoot), enabledCategoryIds: ['characters'] };
+        const paths = await ensureShadowRepo({ userRoot, peerId: 'p' });
+
+        for (const [content, committed] of [['first content', true], ['first content', false], ['edited content', true]]) {
+            fs.writeFileSync(live, content);
+            let result;
+            const bytes = await recordBlobBytes(async () => { result = await snapshotLiveToShadow(args); });
+            expect(result.committed).toBe(committed);
+            expect(bytes.includes(content)).toBe(false);
+            expect(await headBlobText(paths, 'characters/char.png')).toBe(content);
+        }
+    });
+
+    test('stages the same entries as git.add', async () => {
+        const app = path.join(liveRoot, 'card-apps', 'char');
+        fs.mkdirSync(app, { recursive: true });
+        fs.writeFileSync(path.join(app, '.gitignore'), 'ignored.txt\n');
+        fs.writeFileSync(path.join(app, 'ignored.txt'), 'ignored');
+        fs.writeFileSync(path.join(app, 'empty.txt'), '');
+        fs.writeFileSync(path.join(app, 'crlf.txt'), 'a\r\nb\r\n');
+        fs.writeFileSync(path.join(app, 'run.sh'), '#!/bin/sh\n');
+        fs.writeFileSync(path.join(app, 'later.sh'), '#!/bin/sh\n');
+        fs.chmodSync(path.join(app, 'run.sh'), 0o755);
+        const args = { userRoot, peerId: 'p', directories: fakeDirsAt(liveRoot), enabledCategoryIds: ['card-apps'] };
+        const paths = await ensureShadowRepo({ userRoot, peerId: 'p' });
+        const reference = path.join(userRoot, 'reference.git');
+        await git.init({ fs, dir: paths.workdir, gitdir: reference });
+        const entries = gitdir => git.walk({
+            fs, dir: paths.workdir, gitdir, trees: [git.STAGE()],
+            map: async (filepath, [stage]) => [filepath, await stage.mode(), await stage.oid()],
+        });
+
+        await snapshotLiveToShadow(args);
+        fs.chmodSync(path.join(app, 'later.sh'), 0o755);
+        await snapshotLiveToShadow(args);
+        await git.add({ fs, dir: paths.workdir, gitdir: reference, filepath: '.' });
+
+        const staged = await entries(paths.gitDir);
+        expect(JSON.stringify(staged)).toContain('run.sh');
+        expect(JSON.stringify(staged)).not.toContain('ignored.txt');
+        expect(staged).toEqual(await entries(reference));
+    });
+
+    test('a leftover index entry of a file that became a folder does not hide the files in it', async () => {
+        const app = path.join(liveRoot, 'card-apps', 'char');
+        fs.mkdirSync(path.join(app, 'data'), { recursive: true });
+        fs.writeFileSync(path.join(app, 'data', 'x.txt'), 'v1');
+        const args = { userRoot, peerId: 'p', directories: fakeDirsAt(liveRoot), enabledCategoryIds: ['card-apps'] };
+        await snapshotLiveToShadow(args);
+        const paths = await ensureShadowRepo({ userRoot, peerId: 'p' });
+        // An interrupted snapshot can leave the entry of the former file `data` behind.
+        await git.updateIndex({ fs, dir: paths.workdir, gitdir: paths.gitDir, filepath: 'card-apps/char/data', oid: blobOidOf(Buffer.from('v1')), add: true });
+        fs.writeFileSync(path.join(app, '.gitignore'), 'x.txt\n');
+        fs.writeFileSync(path.join(app, 'data', 'x.txt'), 'v2');
+
+        await snapshotLiveToShadow(args);
+        expect(await headBlobText(paths, 'card-apps/char/data/x.txt')).toBe('v2');
+    });
+
+    test('writes the blob of an unchanged file again when it is missing', async () => {
+        fs.writeFileSync(path.join(liveRoot, 'characters', 'char.png'), 'static');
+        const args = { userRoot, peerId: 'p', directories: fakeDirsAt(liveRoot), enabledCategoryIds: ['characters'] };
+        await snapshotLiveToShadow(args);
+        const paths = await ensureShadowRepo({ userRoot, peerId: 'p' });
+        const oid = blobOidOf(Buffer.from('static'));
+        fs.rmSync(path.join(paths.gitDir, 'objects', oid.slice(0, 2), oid.slice(2)));
+
+        expect((await snapshotLiveToShadow(args)).committed).toBe(false);
+        expect(await headBlobText(paths, 'characters/char.png')).toBe('static');
     });
 
     test('survives unicode filenames and deeply nested chats', async () => {

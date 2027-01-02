@@ -18,6 +18,7 @@ import {
 } from '../../src/sync/objects.js';
 import { readCommitFiles } from '../../src/sync/pipeline/git-tree.js';
 import { atomicFs } from '../../src/sync/pipeline/atomic-fs.js';
+import { recordBlobBytes } from './_lib/blob-recorder.js';
 import { commitFiles, writeBlob, writeRawTree } from './_lib/commits.js';
 
 describe('object wire transfer', () => {
@@ -46,7 +47,8 @@ describe('object wire transfer', () => {
 
         // Pull the commit blob from A; the commit object references a tree which references the blob.
         const commitObj = await readObjectForWire({ dir: a.workdir, gitdir: a.gitDir, oid });
-        await writeObjectFromWire({ dir: b.workdir, gitdir: b.gitDir, ...commitObj });
+        const blobBytes = await recordBlobBytes(() => writeObjectFromWire({ dir: b.workdir, gitdir: b.gitDir, ...commitObj }));
+        expect(blobBytes).toHaveLength(0);
 
         const commitB = await git.readObject({ fs, dir: b.workdir, gitdir: b.gitDir, oid });
         expect(commitB.type).toBe('commit');

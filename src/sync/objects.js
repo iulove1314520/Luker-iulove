@@ -4,9 +4,12 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { promisify } from 'node:util';
 import git from 'isomorphic-git';
 import writeFileAtomic from 'write-file-atomic';
 import { atomicFs } from './pipeline/atomic-fs.js';
+
+const deflate = promisify(zlib.deflate);
 
 // downstream-limit(storage): POSIX PATH_MAX ceiling for a single Git tree entry header (<mode> <name>\0<20-byte-oid>)
 const MAX_TREE_ENTRY_BYTES = 64 * 1024;
@@ -50,7 +53,7 @@ export async function readObjectForWire({ dir, gitdir, oid }) {
  * fetched body in memory as a Buffer (parsed from the responder's HTTP
  * response by the transport layer).
  *
- * The post-write oid comparison is the integrity gate. `git.writeObject`
+ * The post-write oid comparison is the integrity gate. `writeLooseObject`
  * computes the oid from the object's wrapped form (type-prefix + length +
  * NUL + body), so if the sender's `type` or `body` was tampered with in
  * transit the computed oid will not match `oid` and we throw. This is the
@@ -70,15 +73,29 @@ export async function writeObjectFromWire({ dir, gitdir, oid, type, body }) {
  * @param {{ dir: string, gitdir: string, oid: string, type: string, body: Buffer }} args
  */
 async function writeWireObject({ dir, gitdir, oid, type, body }) {
-    const writtenOid = await git.writeObject({
-        fs: atomicFs, dir, gitdir,
-        type,
-        object: body,
-        format: 'content',
-    });
+    const writtenOid = await writeLooseObject({ dir, gitdir, type, body });
     if (writtenOid !== oid) {
         throw new Error(`Object oid mismatch on receive: expected ${oid}, got ${writtenOid}`);
     }
+}
+
+/**
+ * Store one object as a loose object, unless it is already stored as one.
+ *
+ * isomorphic-git compresses through a `Blob`. Electron 41 never frees the
+ * memory of data read from a `Blob`, so the desktop app would lose as much
+ * memory as it writes. This compresses with `node:zlib` instead.
+ *
+ * @param {{ dir: string, gitdir: string, type: string, body: Buffer }} args
+ * @returns {Promise<string>} oid
+ */
+export async function writeLooseObject({ dir, gitdir, type, body }) {
+    const oid = wireObjectOid(type, body);
+    if (!fs.existsSync(looseObjectPath(gitdir, oid))) {
+        const object = await deflate(Buffer.concat([Buffer.from(`${type} ${body.length}\0`), body]));
+        await git.writeObject({ fs: atomicFs, dir, gitdir, object, format: 'deflated', oid });
+    }
+    return oid;
 }
 
 /**

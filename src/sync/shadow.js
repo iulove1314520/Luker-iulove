@@ -7,6 +7,7 @@ import { SYNC_CATEGORIES, resolveCategoryPaths } from './categories.js';
 import { isChatPublicationArtifactPath, isStagingEntryName, recoverStagedSwaps } from './staging.js';
 import { readCommitEntries, readCommitFiles, readBlobBytes, blobOidOf, resolveTreePathUnder } from './pipeline/git-tree.js';
 import { assertSafeProjectionPath } from './materialize.js';
+import { writeLooseObject } from './objects.js';
 import { authorForDevice } from './pipeline/commit-provenance.js';
 import { assertConfinedPath } from '../storage/path-confinement.js';
 import { assertDistinctFsDestinations } from './pipeline/path-identity.js';
@@ -72,7 +73,7 @@ export async function ensureShadowRepo({ userRoot, peerId }) {
  *     comparison can collide on rapid same-second rewrites) and avoids the
  *     "commit-then-rewind" pattern (which would orphan a fresh commit object
  *     in the ODB on every no-op snapshot, and isomorphic-git has no `git
- *     gc`). Instead we force-stage every desired file, sweep the index
+ *     gc`). Instead we stage every desired file by content, sweep the index
  *     against the desired set, then walk `[TREE(HEAD), STAGE]` and compare
  *     oids: identical → no commit, differing → one real commit. See
  *     `commitIfTreeChanged` for the full rationale.
@@ -318,7 +319,7 @@ async function walkLiveDir(absDir, liveRoot, desired, directories) {
  *
  * Copies use `fs.copyFile` rather than atomic-rename — the workdir is
  * private to the sync process under mutex so torn writes are
- * not a concern, and `git.add` will read whichever bytes we wrote.
+ * not a concern, and staging will read whichever bytes we wrote.
  *
  * @param {string} workdir
  * @param {Map<string, string>} desired
@@ -372,7 +373,7 @@ async function pruneWorkdir(dir, prefix, desired, kept) {
 }
 
 /**
- * Stage the entire workdir, prune stale index entries, then decide whether
+ * Prune stale index entries, stage the entire workdir, then decide whether
  * to commit by comparing the staged index against the HEAD tree.
  *
  * The comparison walks `[TREE({ref: 'HEAD'}), STAGE()]` together. This is
@@ -405,13 +406,14 @@ async function pruneWorkdir(dir, prefix, desired, kept) {
 async function commitIfTreeChanged(workdir, gitdir, deviceLabel, directories) {
     const tracked = new Set();
     await collectWorkdirFiles(workdir, '', tracked, directories);
-    for (const filepath of tracked) {
-        await git.add({ fs: atomicFs, dir: workdir, gitdir, filepath });
-    }
     for (const filepath of await git.listFiles({ fs: atomicFs, dir: workdir, gitdir })) {
         if (!tracked.has(filepath)) {
             await git.remove({ fs: atomicFs, dir: workdir, gitdir, filepath });
         }
+    }
+    const stagedFiles = await readStagedFiles(workdir, gitdir);
+    for (const filepath of tracked) {
+        await stageFile(workdir, gitdir, filepath, stagedFiles.get(filepath));
     }
 
     const previousHeadOid = await resolveHeadOidOrNull(workdir, gitdir);
@@ -425,6 +427,48 @@ async function commitIfTreeChanged(workdir, gitdir, deviceLabel, directories) {
     const newOid = await git.commit({ fs: atomicFs, dir: workdir, gitdir, message,
         author: { ...authorForDevice(deviceLabel), ...signature }, committer: { ...SHADOW_AUTHOR, ...signature } });
     return { committed: true, oid: newOid };
+}
+
+/**
+ * Stage one regular workdir file like `git.add`, which compresses every file
+ * on every call and leaks that memory in Electron (see `writeLooseObject`).
+ * The content is always read and hashed, so a rewrite that keeps size and
+ * mtime is still staged, and a blob missing from the ODB is written again.
+ *
+ * @param {string} workdir
+ * @param {string} gitdir
+ * @param {string} filepath
+ * @param {{ oid: string, mode: number } | undefined} staged current index entry
+ */
+async function stageFile(workdir, gitdir, filepath, staged) {
+    if (!staged && await git.isIgnored({ fs: atomicFs, dir: workdir, gitdir, filepath })) return;
+    const absolutePath = path.join(workdir, filepath);
+    const stat = await fs.promises.lstat(absolutePath);
+    const mode = stat.mode & 0o111 ? 0o100755 : 0o100644;
+    const oid = await writeLooseObject({ dir: workdir, gitdir, type: 'blob', body: await fs.promises.readFile(absolutePath) });
+    if (staged?.oid === oid && staged.mode === mode) return;
+    await git.updateIndex({ fs: atomicFs, dir: workdir, gitdir, filepath, oid, mode, add: true });
+}
+
+/**
+ * @param {string} dir
+ * @param {string} gitdir
+ * @returns {Promise<Map<string, { oid: string, mode: number }>>} index entries by path
+ */
+async function readStagedFiles(dir, gitdir) {
+    const stagedFiles = new Map();
+    await git.walk({
+        fs: atomicFs,
+        dir,
+        gitdir,
+        trees: [git.STAGE()],
+        map: async (filepath, [stage]) => {
+            if (!stage || filepath === '.') return;
+            if (await stage.type() !== 'blob') return;
+            stagedFiles.set(filepath, { oid: await stage.oid(), mode: await stage.mode() });
+        },
+    });
+    return stagedFiles;
 }
 
 /**
@@ -472,20 +516,7 @@ async function collectWorkdirFiles(dir, prefix, out, directories) {
  * @returns {Promise<boolean>}
  */
 async function indexDiffersFromHeadTree(dir, gitdir, headOid) {
-    /** @type {Map<string, string>} */
-    const stagedFiles = new Map();
-    await git.walk({
-        fs: atomicFs,
-        dir,
-        gitdir,
-        trees: [git.STAGE()],
-        map: async (filepath, [stage]) => {
-            if (!stage || filepath === '.') return;
-            const stageType = await stage.type();
-            if (stageType !== 'blob') return;
-            stagedFiles.set(filepath, await stage.oid());
-        },
-    });
+    const stagedFiles = await readStagedFiles(dir, gitdir);
 
     if (!headOid) {
         return stagedFiles.size > 0;
@@ -504,9 +535,9 @@ async function indexDiffersFromHeadTree(dir, gitdir, headOid) {
     if (headFiles.size !== stagedFiles.size) {
         return true;
     }
-    for (const [filepath, stageOid] of stagedFiles) {
+    for (const [filepath, staged] of stagedFiles) {
         const headEntry = headFiles.get(filepath);
-        if (!headEntry || headEntry.oid !== stageOid) {
+        if (!headEntry || headEntry.oid !== staged.oid) {
             return true;
         }
     }
