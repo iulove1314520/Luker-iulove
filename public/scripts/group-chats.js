@@ -1450,13 +1450,10 @@ function activatePooledOrder(members, lastMessage, isUserInput) {
 function activateNaturalOrder(members, input, lastMessage, allowSelfResponses, isUserInput) {
     let activatedMembers = [];
 
-    // prevents the same character from speaking twice
-    let bannedUser = !isUserInput && lastMessage && !lastMessage.is_user && lastMessage.name;
-
-    // ...unless allowed to do so
-    if (allowSelfResponses) {
-        bannedUser = undefined;
-    }
+    // prevents the same character from speaking twice unless allowed to do so
+    const bannedUser = !allowSelfResponses && !isUserInput && lastMessage && !lastMessage.is_user && lastMessage.name
+        ? lastMessage.name
+        : undefined;
 
     // find mentions (excluding self)
     if (input && input.length) {
