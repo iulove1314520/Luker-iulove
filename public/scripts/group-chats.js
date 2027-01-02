@@ -1,5 +1,6 @@
 import { DOMPurify, Fuse } from '../lib.js';
 import { parseServerChatPayload } from './lib/chat-integrity-recovery.js';
+import { findMentionedNames } from './lib/name-mentions.js';
 
 import {
     shuffle,
@@ -8,7 +9,6 @@ import {
     delay,
     isDataURL,
     createThumbnail,
-    extractAllWords,
     saveBase64AsFile,
     PAGINATION_TEMPLATE,
     getBase64Async,
@@ -1450,30 +1450,18 @@ function activatePooledOrder(members, lastMessage, isUserInput) {
 function activateNaturalOrder(members, input, lastMessage, allowSelfResponses, isUserInput) {
     let activatedMembers = [];
 
-    // prevents the same character from speaking twice
-    let bannedUser = !isUserInput && lastMessage && !lastMessage.is_user && lastMessage.name;
-
-    // ...unless allowed to do so
-    if (allowSelfResponses) {
-        bannedUser = undefined;
-    }
+    // prevents the same character from speaking twice unless allowed to do so
+    const bannedUser = !allowSelfResponses && !isUserInput && lastMessage && !lastMessage.is_user && lastMessage.name
+        ? lastMessage.name
+        : undefined;
 
     // find mentions (excluding self)
     if (input && input.length) {
-        for (let inputWord of extractAllWords(input)) {
-            for (let member of members) {
-                const character = characters.find(x => x.avatar === member);
-
-                if (!character || getCharacterName(character) === bannedUser) {
-                    continue;
-                }
-
-                if (extractAllWords(getCharacterName(character)).includes(inputWord)) {
-                    activatedMembers.push(member);
-                    break;
-                }
-            }
-        }
+        const candidates = members
+            .map(member => ({ member, character: characters.find(x => x.avatar === member) }))
+            .filter(({ character }) => character);
+        const names = candidates.map(({ character }) => getCharacterName(character));
+        activatedMembers = findMentionedNames(input, names, bannedUser).map(index => candidates[index].member);
     }
 
     const chattyMembers = [];
