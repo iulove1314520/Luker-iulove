@@ -33,7 +33,7 @@ afterEach(() => fs.rmSync(userRoot, { recursive: true, force: true }));
 describe('registry v2', () => {
     test('a missing file reads as an empty v2 registry', async () => {
         expect(await readRegistry({ userRoot })).toEqual({
-            version: 2, device: { label: '' }, backends: {}, schedule: { idleSeconds: 60, pollSeconds: 300 },
+            version: 2, device: { label: '' }, backends: {}, schedule: { autoSync: true, idleSeconds: 60, pollSeconds: 300 },
         });
     });
 
@@ -59,10 +59,10 @@ describe('registry v2', () => {
         const good = { kind: 'lan', label: 'G', categories: [], createdAt: null, lastSync: { at: null, head: null, mergeCase: null, stalled: null, error: null }, lan: { peerId: 'u@aa', peerBaseUrl: '', peerAuth: null, syncSecret: '', peerDeviceLabel: '' } };
         writeV1({ version: 2, device: { label: 5 }, backends: { 'u@aa': good, 'u@bb': 'x', 'u@cc': [], 'u@dd': null }, schedule: { idleSeconds: -1, pollSeconds: 120 } });
         expect(await readRegistry({ userRoot })).toEqual({
-            version: 2, device: { label: '' }, backends: { 'u@aa': good }, schedule: { idleSeconds: 60, pollSeconds: 120 },
+            version: 2, device: { label: '' }, backends: { 'u@aa': good }, schedule: { autoSync: true, idleSeconds: 60, pollSeconds: 120 },
         });
         writeV1({ version: 2, backends: {}, schedule: { idleSeconds: 30, pollSeconds: 'soon' } });
-        expect((await readRegistry({ userRoot })).schedule).toEqual({ idleSeconds: 30, pollSeconds: 300 });
+        expect((await readRegistry({ userRoot })).schedule).toEqual({ autoSync: true, idleSeconds: 30, pollSeconds: 300 });
     });
 
     test('a hand-edited backend entry reads in the full shape and an unknown kind is dropped', async () => {
@@ -217,7 +217,16 @@ describe('registry v2', () => {
         for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
             await expect(setSchedule({ userRoot, idleSeconds: bad, pollSeconds: 300 })).rejects.toMatchObject({ code: 'INVALID_SCHEDULE' });
         }
-        expect(await setSchedule({ userRoot, idleSeconds: 0.5, pollSeconds: 7200 })).toEqual({ idleSeconds: 0.5, pollSeconds: 7200 });
+        expect(await setSchedule({ userRoot, idleSeconds: 0.5, pollSeconds: 7200 })).toEqual({ autoSync: true, idleSeconds: 0.5, pollSeconds: 7200 });
+    });
+
+    test('setSchedule keeps the automatic sync setting unless it is given', async () => {
+        const schedule = { userRoot, idleSeconds: 10, pollSeconds: 20 };
+        expect((await setSchedule({ ...schedule, autoSync: false })).autoSync).toBe(false);
+        expect((await setSchedule(schedule)).autoSync).toBe(false);
+        expect((await readRegistry({ userRoot })).schedule).toEqual({ autoSync: false, idleSeconds: 10, pollSeconds: 20 });
+        await expect(setSchedule({ ...schedule, autoSync: 'yes' })).rejects.toMatchObject({ code: 'INVALID_SCHEDULE' });
+        expect((await setSchedule({ ...schedule, autoSync: true })).autoSync).toBe(true);
     });
 
     test('setLanSecret stores a 64-hex secret and refuses anything else', async () => {

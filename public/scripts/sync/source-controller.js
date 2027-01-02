@@ -52,6 +52,10 @@ function categoryLabel(id, categories) {
     return translate(englishFallbackForCategory(id), category?.displayKey || `sync.category.${id}`);
 }
 
+function readSchedule(schedule) {
+    return { auto: schedule?.autoSync !== false, idle: Number(schedule?.idleSeconds) || 0, poll: Number(schedule?.pollSeconds) || 0 };
+}
+
 function groupCategories(categories) {
     const byId = new Map(categories.map(category => [category.id, category]));
     const item = category => [category.id, categoryLabel(category.id, categories), category.syncDefault !== 'on'];
@@ -162,7 +166,7 @@ export function createSyncSourceWithDeps(state, emit, {
         statusError: false,
         listError: false,
         device: { label: '', placeholder: '' },
-        schedule: { idle: 0, poll: 0 },
+        schedule: { auto: true, idle: 0, poll: 0 },
         syncCategories: [],
         backends: [],
         conflicts: [],
@@ -384,7 +388,7 @@ export function createSyncSourceWithDeps(state, emit, {
             label: registry.device?.label || '',
             placeholder: registry.device?.resolvedLabel || state.device.placeholder || '',
         };
-        state.schedule = { idle: Number(registry.schedule?.idleSeconds) || 0, poll: Number(registry.schedule?.pollSeconds) || 0 };
+        state.schedule = readSchedule(registry.schedule);
         state.lanListener = registry.lanListener ?? null;
     }
 
@@ -615,13 +619,13 @@ export function createSyncSourceWithDeps(state, emit, {
             return body.device.label;
         },
 
-        async saveSchedule(idle, poll) {
-            const { response, body } = await requestJson(SYNC_ENDPOINTS.schedule, { method: 'POST', body: JSON.stringify({ idleSeconds: idle, pollSeconds: poll }) });
+        async saveSchedule({ auto, idle, poll }) {
+            const { response, body } = await requestJson(SYNC_ENDPOINTS.schedule, { method: 'POST', body: JSON.stringify({ autoSync: auto, idleSeconds: idle, pollSeconds: poll }) });
             if (!response.ok || !body.schedule) {
                 throw fail(body.code === 'INVALID_SCHEDULE' ? t`Enter a positive number of seconds.` : String(body.error || `HTTP ${response.status}`), body.code);
             }
             if (registry) registry.schedule = { ...body.schedule };
-            state.schedule = { idle: Number(body.schedule.idleSeconds) || 0, poll: Number(body.schedule.pollSeconds) || 0 };
+            state.schedule = readSchedule(body.schedule);
             emit();
             return state.schedule;
         },

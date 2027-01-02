@@ -79,15 +79,18 @@ A backend label names a connection in this installation. **This device's label**
 
 ## Automatic sync and schedule
 
-The Luker server starts sync:
+While automatic sync is on, the Luker server starts sync:
 
 - At server startup.
 - After local writes have been idle for the configured period.
 - At the configured polling interval, to receive changes from other devices.
 - When a paired LAN device notifies it of changes.
-- When you choose **Sync now**.
+
+Your own actions, such as **Sync now**, adding a backend, undoing a sync, or resolving an issue, always start sync.
 
 Under **Sync schedule**, set **Sync this long after the last edit, in seconds** and **Check other devices for changes every, in seconds**, then choose **Save schedule**. The defaults are **60 seconds** after the last edit and **300 seconds** between backend polls. Enter positive values.
+
+To sync only when you start it yourself, turn off **Automatic sync** in **Device settings** and choose **Save**. The Sync panel then shows **Automatic sync is off**, and both intervals keep their values for when you turn it on again. The first sync after pairing a LAN device still runs. The switch applies to this device: another paired LAN device can still sync with it, and changes sent that way may arrive at the next sync between the two devices.
 
 Sync continues with the browser closed while the Luker server stays running. Closing an app that stops its server also stops synchronization. An offline device or unavailable storage service retries on the next normal trigger once connectivity and servers return.
 

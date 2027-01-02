@@ -17,7 +17,7 @@ export function createLukerProvider({ handle } = {}) {
         statusError: false,
         listError: false,
         device: { label: '', placeholder: '' },
-        schedule: { idle: 60, poll: 300 },
+        schedule: { auto: true, idle: 60, poll: 300 },
         syncCategories: [],
         backends: [],
         conflicts: [],

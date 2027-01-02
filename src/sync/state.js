@@ -19,6 +19,8 @@ const SYNC_SECRET_PATTERN = /^[a-f0-9]{64}$/i;
 const REGISTRY_VERSION = 2;
 
 export const DEFAULT_SCHEDULE = Object.freeze({
+    // Off leaves only the syncs a user starts; the intervals are kept.
+    autoSync: true,
     // A UX knob; longer than a generation plus a typical edit gap, so one
     // conversation does not push over and over.
     idleSeconds: 60,
@@ -32,7 +34,7 @@ export const DEFAULT_SCHEDULE = Object.freeze({
  * @typedef {{ peerId: string, peerBaseUrl: string, peerAuth: { username: string, password: string }|null, syncSecret: string, peerDeviceLabel: string }} LanSettings
  *   `peerDeviceLabel` is the label the other device reports for itself
  * @typedef {{ kind: 'lan'|'s3', label: string, labelAuto?: boolean, categories: string[], createdAt: string|null, lastSync: LastSync, lan?: LanSettings, s3?: object }} BackendEntry
- * @typedef {{ version: 2, device: { label: string }, backends: Record<string, BackendEntry>, schedule: { idleSeconds: number, pollSeconds: number } }} SyncRegistry
+ * @typedef {{ version: 2, device: { label: string }, backends: Record<string, BackendEntry>, schedule: { autoSync: boolean, idleSeconds: number, pollSeconds: number } }} SyncRegistry
  */
 
 function statePathFor(userRoot) {
@@ -44,6 +46,7 @@ const isInterval = value => typeof value === 'number' && Number.isFinite(value) 
 
 function readSchedule(schedule) {
     return {
+        autoSync: schedule?.autoSync !== false,
         idleSeconds: isInterval(schedule?.idleSeconds) ? schedule.idleSeconds : DEFAULT_SCHEDULE.idleSeconds,
         pollSeconds: isInterval(schedule?.pollSeconds) ? schedule.pollSeconds : DEFAULT_SCHEDULE.pollSeconds,
     };
@@ -535,17 +538,21 @@ export async function recordLastSync({ userRoot, backendId, success, error, asse
 }
 
 /**
- * @param {{ userRoot: string, idleSeconds: number, pollSeconds: number }} args
- * @returns {Promise<{ idleSeconds: number, pollSeconds: number }>}
+ * @param {{ userRoot: string, idleSeconds: number, pollSeconds: number, autoSync?: boolean }} args
+ *   without `autoSync` the stored value is kept
+ * @returns {Promise<{ autoSync: boolean, idleSeconds: number, pollSeconds: number }>}
  */
-export async function setSchedule({ userRoot, idleSeconds, pollSeconds }) {
+export async function setSchedule({ userRoot, idleSeconds, pollSeconds, autoSync }) {
     for (const value of [idleSeconds, pollSeconds]) {
         if (!isInterval(value)) {
             throw syncError('INVALID_SCHEDULE', 'schedule intervals must be positive finite numbers of seconds');
         }
     }
+    if (autoSync !== undefined && typeof autoSync !== 'boolean') {
+        throw syncError('INVALID_SCHEDULE', 'autoSync must be a boolean');
+    }
     return updateRegistry({ userRoot }, registry => {
-        registry.schedule = { idleSeconds, pollSeconds };
+        registry.schedule = { autoSync: autoSync ?? registry.schedule.autoSync, idleSeconds, pollSeconds };
         return { ...registry.schedule };
     });
 }

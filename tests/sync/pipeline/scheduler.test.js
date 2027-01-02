@@ -561,6 +561,36 @@ describe('sync scheduler', () => {
         s.stop();
     });
 
+    test('only manual triggers and the first sync of a pairing run while automatic sync is off', async () => {
+        const d = await device();
+        const owner = ownerOf(d);
+        const schedule = { userRoot: d.userRoot, idleSeconds: 10, pollSeconds: 30 };
+        await setSchedule({ ...schedule, autoSync: false });
+        const s = scheduler({ listOwners: async () => [owner] });
+        await s.start();
+        s.markDirty({ userRoot: d.userRoot });
+        await timers.fire(10_000);
+        await timers.fire(30_000);
+        expect(await s.triggerAll(owner, 'startup')).toEqual([]);
+        expect(readHeads.r1).toBeUndefined();
+
+        // The first sync of a new pairing runs; later notifications do not.
+        expect((await s.trigger(owner, 'r1', 'notify')).ok).toBe(true);
+        expect(await s.trigger(owner, 'r1', 'notify')).toMatchObject({ ok: false, code: 'AUTO_SYNC_OFF' });
+        expect(readHeads.r1).toBe(1);
+
+        expect((await s.trigger(owner, 'r1', 'manual')).ok).toBe(true);
+        expect(readHeads.r1).toBe(2);
+
+        await setSchedule({ ...schedule, autoSync: true });
+        await s.reschedule(owner);
+        await timers.fire(30_000);
+        while (s.getRunning(d.userRoot).r1) await new Promise(resolve => setImmediate(resolve));
+        expect(readHeads.r1).toBe(3);
+        expect((await s.trigger(owner, 'r1', 'notify')).ok).toBe(true);
+        s.stop();
+    });
+
     test('loadContext resolves the live engine dynamically across runtime engine swaps', async () => {
         const d = await device();
         const { ownerFromUser } = await import('../../../src/sync/sync-service.js');

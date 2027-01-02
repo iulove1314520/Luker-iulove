@@ -456,7 +456,8 @@ export function createScheduler({ makeBackend, makeIncomingBackend, listOwners, 
 
     /**
      * A backend missing from the registry gets `UNKNOWN_BACKEND` and no
-     * state.
+     * state. While automatic sync is off a peer's notification starts
+     * nothing, except the first sync of a new pairing.
      *
      * @param {SyncOwner} owner
      * @param {string} backendId
@@ -467,8 +468,9 @@ export function createScheduler({ makeBackend, makeIncomingBackend, listOwners, 
         rememberOwner(owner);
         const unknown = { ok: false, code: 'UNKNOWN_BACKEND', message: `No sync backend ${backendId}` };
         if (isRemoving(owner.userRoot, backendId)) return unknown;
-        const { backends } = await readRegistry({ userRoot: owner.userRoot });
+        const { backends, schedule } = await readRegistry({ userRoot: owner.userRoot });
         if (!backends[backendId]) return unknown;
+        if (reason === 'notify' && !schedule.autoSync && backends[backendId].lastSync.at) return { ok: false, code: 'AUTO_SYNC_OFF', message: 'Automatic sync is off' };
         const state = stateOf(owner.userRoot, backendId);
         if (state.removing) return unknown;
         const result = waitForResult ? new Promise(resolve => state.waiters.push(resolve)) : null;
@@ -477,8 +479,11 @@ export function createScheduler({ makeBackend, makeIncomingBackend, listOwners, 
         return result;
     }
 
+    // Startup, idle and poll runs. The setting is read when a run is due, so
+    // timers stay armed while automatic sync is off.
     async function triggerAll(owner, reason, options) {
-        const { backends } = await readRegistry({ userRoot: owner.userRoot });
+        const { backends, schedule } = await readRegistry({ userRoot: owner.userRoot });
+        if (!schedule.autoSync) return [];
         return Promise.all(
             Object.entries(backends)
                 .filter(([backendId, entry]) => canAutoTrigger(backendId, entry))

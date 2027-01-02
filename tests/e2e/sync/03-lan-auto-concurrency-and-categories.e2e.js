@@ -57,6 +57,7 @@ import {
     openLanSyncPanel,
     readUserFile,
     recordDirtyWrites,
+    setAutomaticSync,
     setSyncSchedule,
     shadowMain,
     userRootOf,
@@ -372,6 +373,42 @@ test.describe.serial('LAN Sync — automatic triggers', () => {
         expect(await clickSyncNow(pageB, 'A device')).toBe('success');
         expect(readUserFile(B, 'worlds/Thornwatch.json')).not.toBeNull();
         await expect.poll(() => readUserFile(A, 'worlds/Rivermouth.json') !== null, { timeout: 30_000 }).toBe(true);
+    });
+
+    test('with automatic sync off only Sync now syncs, until it is turned on again', async ({ browser, resources }, testInfo) => {
+        const { pageA, pageB } = await setupAutoPair(browser, resources, testInfo, { idleA: 1, pollA: 1, idleB: 3600, pollB: 3600 });
+        await setAutomaticSync(pageA, false);
+        // Saving only the times does not send the switch, which another page may have changed since.
+        const request = pageA.waitForRequest(r => r.url().endsWith('/api/sync/v1/schedule') && r.method() === 'POST');
+        await setSyncSchedule(pageA, { idleSeconds: 2, pollSeconds: 2 });
+        expect((await request).postDataJSON()).toEqual({ idleSeconds: 2, pollSeconds: 2 });
+        await openLanSyncPanel(pageA);
+        await expect(pageA.getByText('Automatic sync is off')).toBeVisible();
+        await closeAllPopups(pageA);
+
+        await createWorldBook(pageA, 'Quiet Harbor');
+        // This deliberate negative-control interval exceeds idle2 and poll2.
+        // eslint-disable-next-line playwright/no-wait-for-timeout
+        await pageA.waitForTimeout(3500);
+        expect(readUserFile(B, 'worlds/Quiet Harbor.json')).toBeNull();
+
+        // B syncs with A and then notifies it; A does not apply B's edit on its own.
+        await createWorldBook(pageB, 'Rivermouth');
+        await openLanSyncPanel(pageB);
+        expect(await clickSyncNow(pageB, 'A device')).toBe('success');
+        expect(readUserFile(B, 'worlds/Quiet Harbor.json')).not.toBeNull();
+        // eslint-disable-next-line playwright/no-wait-for-timeout
+        await pageA.waitForTimeout(3500);
+        expect(readUserFile(A, 'worlds/Rivermouth.json')).toBeNull();
+        await openLanSyncPanel(pageA);
+        expect(await clickSyncNow(pageA, 'B device')).toBe('success');
+        expect(readUserFile(A, 'worlds/Rivermouth.json')).not.toBeNull();
+        await closeAllPopups(pageA);
+
+        await setAutomaticSync(pageA, true);
+        await closeAllPopups(pageA);
+        await createWorldBook(pageA, 'Loud Harbor');
+        await expect.poll(() => readUserFile(B, 'worlds/Loud Harbor.json') !== null, { timeout: 60_000 }).toBe(true);
     });
 });
 

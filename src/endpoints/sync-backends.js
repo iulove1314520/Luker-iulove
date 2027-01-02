@@ -514,7 +514,7 @@ export function createBackendsRouter({ userStore = defaultUserStore, lanListener
         if (!owner) return;
         try {
             assertWritable();
-            const schedule = await setSchedule({ userRoot: owner.userRoot, idleSeconds: request.body?.idleSeconds, pollSeconds: request.body?.pollSeconds });
+            const schedule = await setSchedule({ userRoot: owner.userRoot, idleSeconds: request.body?.idleSeconds, pollSeconds: request.body?.pollSeconds, autoSync: request.body?.autoSync });
             await syncService.reschedule(owner);
             response.json({ schedule });
         } catch (error) {

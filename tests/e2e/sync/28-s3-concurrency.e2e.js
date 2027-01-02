@@ -61,7 +61,7 @@ for (const laterWriter of [false, true]) {
         const lost = proxyA.addFault({ match: { method: 'PUT', keySuffix: '/head' }, hold: 'after-upstream-response', dropResponseAfterUpstreamSuccess: true });
         const recovery = proxyA.addFault({ match: { method: 'GET', keySuffix: '/head', attempt: 2 }, hold: 'before-forward' });
         const schedule = registryOf(a.server).schedule;
-        expect(schedule).toEqual({ idleSeconds: 3600, pollSeconds: 3600 });
+        expect(schedule).toEqual({ autoSync: true, idleSeconds: 3600, pollSeconds: 3600 });
         const started = Date.now(), since = entryOf(a)[1].lastSync.at;
         const syncPath = `/api/sync/v1/backends/${entryOf(a)[0]}/sync`;
         const manualRequests = [];

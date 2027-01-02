@@ -30,7 +30,7 @@ export const dataTitles = () => ({
 
 export const dataHelp = () => ({
     list: [t`Sync automatically exchanges data between this device and others. LAN devices connect directly; S3 relays through an encrypted bucket.`, t`Sync keeps running on the server even if you close the browser. Conflicting files keep a usable version until you choose.`],
-    settings: [t`The device name appears in other devices' version history. Leave it blank to use the host name. Renaming only affects later edits; old records stay unchanged.`, t`Sync runs a short while after you stop editing. It also checks other devices for updates at the poll interval.`],
+    settings: [t`The device name appears in other devices' version history. Leave it blank to use the host name. Renaming only affects later edits; old records stay unchanged.`, t`Sync runs a short while after you stop editing. It also checks other devices for updates at the poll interval.`, t`With automatic sync off, this device syncs only when you start it, for example with "Sync now".`],
     add: [t`LAN: both devices must be able to reach each other. Generate a link on one and paste it on the other.`, t`S3: use the same bucket, prefix and passphrase on every device.`],
     pairNew: [t`A pairing code or link works only once and carries what to sync. Switching the address keeps the same pairing session, and clicking Start pairing again replaces it.`, t`The other device must be able to reach this one at the selected address. The login account it enters when connecting is saved on its server.`],
     pairExist: [t`Scan the QR code, import a QR image, enter the pairing words, or paste a pairing link to fill in the connection automatically. Both devices must sign in as the same user.`, t`The account is only needed if the other device has a login password. It is saved on this device after pairing and can be cleared from the device menu at any time.`],
@@ -490,6 +490,7 @@ export class DataPages extends LukerWindow {
             const dirty = this.settingsDirty;
             if (!dirty.has('device.label')) this.f.device = { label: s.device.label };
             this.f.schedule = {
+                auto: dirty.has('schedule.auto') ? this.f.schedule.auto : s.schedule.auto,
                 idle: dirty.has('schedule.idle') ? this.f.schedule.idle : s.schedule.idle,
                 poll: dirty.has('schedule.poll') ? this.f.schedule.poll : s.schedule.poll,
             };
@@ -588,6 +589,7 @@ export class DataPages extends LukerWindow {
         if (n(b => b.state === 'error')) parts.push(`<span class="bad"><b>${n(b => b.state === 'error')}</b> ${t`backends failed`}</span>`);
         if (n(b => b.stalled?.length)) parts.push(`<span class="warn"><b>${n(b => b.stalled?.length)}</b> ${t`with files not updated`}</span>`);
         if (n(b => b.state === 'pending')) parts.push(`<span><b>${n(b => b.state === 'pending')}</b> ${t`waiting to connect`}</span>`);
+        if (!this.snap.schedule.auto) parts.push(`<span class="warn"><b>${t`Automatic sync is off`}</b></span>`);
         parts.push(`<span>${t`This device`} <b>${esc(this.snap.device.label || this.snap.device.placeholder)}</b></span>`);
         return `<div class="dw-summary">${parts.join('')}</div>`;
     }
@@ -676,6 +678,8 @@ export class DataPages extends LukerWindow {
             <div class="dw-list">
                 <div class="dw-setrow"><span>${t`Device name`}</span>
                     <input class="dw-inp" data-model="device.label" value="${esc(this.f.device.label)}" placeholder="${esc(this.snap.device.placeholder)}"></div>
+                <div class="dw-setrow"><span>${t`Automatic sync`}</span>
+                    <button class="dw-toggle${this.f.schedule.auto ? ' on' : ''}" data-act="toggle-auto-sync" type="button" role="switch" aria-checked="${this.f.schedule.auto}" aria-label="${t`Automatic sync`}"><span class="dw-sw"></span></button></div>
                 <div class="dw-setrow"><span>${t`Sync after editing stops`}</span>
                     <span class="dw-num"><input class="dw-inp num" type="number" min="1" data-model="schedule.idle" value="${this.f.schedule.idle}"><span class="dw-unit">${t`sec`}</span></span></div>
                 <div class="dw-setrow"><span>${t`Check other devices every`}</span>
@@ -1612,6 +1616,13 @@ export class DataPages extends LukerWindow {
             case 'qr-scan-switch': return this.switchQrCamera();
             case 'qr-scan-stop': return this.stopQrScanner({ rerender: true });
             case 'qr-import': return this.root.querySelector('[data-role="qr-file"]')?.click();
+            case 'toggle-auto-sync':
+                // The value shown, which can be older than the form state while focus is in the form.
+                this.f.schedule.auto = el.getAttribute('aria-checked') !== 'true';
+                this.settingsDirty.add('schedule.auto');
+                el.classList.toggle('on', this.f.schedule.auto);
+                el.setAttribute('aria-checked', String(this.f.schedule.auto));
+                return;
             case 'toggle-quotes':
                 this.top.form.stripQuotes = !this.top.form.stripQuotes;
                 el.classList.toggle('on', this.top.form.stripQuotes);
@@ -1769,8 +1780,8 @@ export class DataPages extends LukerWindow {
         const dirty = this.settingsDirty;
         // What this save sends is fixed at the click; edits made while it is out stay for the next save.
         const sending = new Set(dirty);
-        const sent = { label: this.f.device.label, idle: this.f.schedule.idle, poll: this.f.schedule.poll };
-        const scheduleDirty = sending.has('schedule.idle') || sending.has('schedule.poll');
+        const sent = { label: this.f.device.label, ...this.f.schedule };
+        const scheduleDirty = ['auto', 'idle', 'poll'].some(key => sending.has(`schedule.${key}`));
         if (scheduleDirty && (!(Number(sent.idle) > 0) || !(Number(sent.poll) > 0))) {
             this.toast(t`Enter a number greater than 0 for the times`, true);
             return;
@@ -1789,11 +1800,13 @@ export class DataPages extends LukerWindow {
                 }
             }
             if (scheduleDirty) {
-                // The server takes both values at once. Read the one this save did not edit only now,
+                // The server takes both intervals at once. Read the one this save did not edit only now,
                 // so a change from elsewhere that has reached this device meanwhile is not written back.
+                // Without `auto` the server keeps its value.
                 const pick = key => Number(sending.has(`schedule.${key}`) ? sent[key] : this.snap.schedule[key]);
-                const saved = await this.p.saveSchedule(pick('idle'), pick('poll'));
-                for (const key of ['idle', 'poll']) {
+                const auto = sending.has('schedule.auto') ? sent.auto : undefined;
+                const saved = await this.p.saveSchedule({ auto, idle: pick('idle'), poll: pick('poll') });
+                for (const key of ['auto', 'idle', 'poll']) {
                     const field = `schedule.${key}`;
                     // Keep a value typed after the click (and its edited mark) for the next save.
                     const editedSince = dirty.has(field) && (!sending.has(field) || this.f.schedule[key] !== sent[key]);

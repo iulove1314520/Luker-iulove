@@ -197,7 +197,7 @@ test('network preparation permits unrelated registry writes and releases admissi
     await syncService.withBackendMaintenance(o, previous.backendId, (_registry, commit) => patchS3BackendEntry({ userRoot: o.userRoot, backendId: previous.backendId, expectedS3: result.expectedS3, s3Patch: { endpoint: result.s3.endpoint }, assertAlive: commit.assertAlive }));
     const registry = await readRegistry({ userRoot: o.userRoot });
     expect(registry.backends[previous.backendId]).toMatchObject({ label: 'Latest label', categories: ['characters'], lastSync: { head: 'd'.repeat(40) } });
-    expect(registry.schedule).toEqual({ idleSeconds: 12, pollSeconds: 34 });
+    expect(registry.schedule).toEqual({ autoSync: true, idleSeconds: 12, pollSeconds: 34 });
     expect(registry.device.label).toBe('Latest device');
 });
 

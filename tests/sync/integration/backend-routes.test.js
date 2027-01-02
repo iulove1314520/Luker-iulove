@@ -40,7 +40,7 @@ describe('backend routes', () => {
         expect(body.device.resolvedLabel.length).toBeGreaterThan(0);
         expect(JSON.stringify(body)).not.toContain('pw');
         expect(JSON.stringify(body)).not.toContain('a'.repeat(64));
-        expect(body.schedule).toEqual({ idleSeconds: 60, pollSeconds: 300 });
+        expect(body.schedule).toEqual({ autoSync: true, idleSeconds: 60, pollSeconds: 300 });
         expect(body.running).toEqual({});
     });
 
@@ -118,9 +118,9 @@ describe('backend routes', () => {
     });
 
     test('POST /schedule saves valid values and rejects others', async () => {
-        expect(await A.call('POST', '/schedule', { body: { idleSeconds: 5, pollSeconds: 30 } })).toEqual({ status: 200, body: { schedule: { idleSeconds: 5, pollSeconds: 30 } } });
+        expect(await A.call('POST', '/schedule', { body: { idleSeconds: 5, pollSeconds: 30 } })).toEqual({ status: 200, body: { schedule: { autoSync: true, idleSeconds: 5, pollSeconds: 30 } } });
         expect(await A.call('POST', '/schedule', { body: { idleSeconds: 0, pollSeconds: 30 } })).toMatchObject({ status: 400, body: { code: 'INVALID_SCHEDULE' } });
-        expect((await A.call('GET', '/backends')).body.schedule).toEqual({ idleSeconds: 5, pollSeconds: 30 });
+        expect((await A.call('GET', '/backends')).body.schedule).toEqual({ autoSync: true, idleSeconds: 5, pollSeconds: 30 });
     });
 
     test.each([false, true])('counted undo preserves a local result when propagation is offline, skipped: %s', async skipped => {

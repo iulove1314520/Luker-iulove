@@ -124,7 +124,7 @@ describe('S3 registry persistence & sanitization', () => {
             patchS3BackendEntry({ userRoot, backendId, expectedS3: { ...s3, prefix: '/namespace/' }, s3Patch: { region: 'changed' } }),
         ]);
         const registry = await readRegistry({ userRoot });
-        expect(registry.schedule).toEqual({ idleSeconds: 21, pollSeconds: 89 });
+        expect(registry.schedule).toEqual({ autoSync: true, idleSeconds: 21, pollSeconds: 89 });
         expect(registry.device.label).toBe(normalizeDeviceLabel('  My\n Device  '));
         expect(registry.backends[backendId]).toMatchObject({ label: 'Latest', categories: ['characters'], lastSync: { head: 'b'.repeat(40) }, s3: { region: 'changed' } });
     });

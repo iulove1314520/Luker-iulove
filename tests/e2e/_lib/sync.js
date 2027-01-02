@@ -334,6 +334,21 @@ export async function setSyncSchedule(page, { idleSeconds, pollSeconds }) {
     await windowToast(page).first().waitFor({ state: 'visible', timeout: 10_000 });
 }
 
+/** Turn automatic sync on or off on Account → Device settings. */
+export async function setAutomaticSync(page, on) {
+    await openDeviceSettings(page);
+    const win = accountWindow(page);
+    // Zero until the saved schedule has loaded.
+    await expect(win.locator('[data-model="schedule.idle"]')).not.toHaveValue('0');
+    const toggle = win.getByRole('switch', { name: 'Automatic sync' });
+    await expect(toggle).toHaveAttribute('aria-checked', String(!on));
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-checked', String(on));
+    const saved = page.waitForResponse(r => r.url().endsWith('/api/sync/v1/schedule') && r.request().method() === 'POST');
+    await win.locator('[data-act="save-local"]').click();
+    expect((await saved).ok()).toBe(true);
+}
+
 /** Save the device name on Account → Device settings. */
 export async function setSyncDeviceLabel(page, label) {
     await openDeviceSettings(page);

@@ -358,5 +358,5 @@ test('overlapping real credential preparations compare expected S3 while preserv
     await expect(s.withBackendMaintenance(d.owner, d.id, (_registry, commit) => patchS3BackendEntry({ userRoot: d.userRoot, backendId: d.id, expectedS3: old.expectedS3, s3Patch: old.s3, assertAlive: commit.assertAlive }))).rejects.toMatchObject({ code: 'S3_SETTINGS_CHANGED' });
     const registry = await readRegistry({ userRoot: d.userRoot });
     expect(registry.backends[d.id]).toMatchObject({ label: 'Latest label', categories: ['themes'], s3: { endpoint: storage.endpoint }, lastSync: { head: 'e'.repeat(40) } });
-    expect(registry.schedule).toEqual({ idleSeconds: 17, pollSeconds: 39 });
+    expect(registry.schedule).toEqual({ autoSync: true, idleSeconds: 17, pollSeconds: 39 });
 });
